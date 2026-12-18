@@ -861,7 +861,13 @@ fn same_file_contents(src: &Path, dst: &Path) -> io::Result<bool> {
 
     let mut src = File::open(src)?;
     let mut dst = File::open(dst)?;
-    if src.metadata()?.len() != dst.metadata()?.len() {
+    if src
+        .metadata()?
+        .len()
+        != dst
+            .metadata()?
+            .len()
+    {
         return Ok(false);
     }
 
