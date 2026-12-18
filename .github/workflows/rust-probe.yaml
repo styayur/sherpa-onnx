@@ -17,21 +17,53 @@ jobs:
           $sdk = 'sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib'
           curl.exe -fsSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/$sdk.tar.bz2" -o sdk.tar.bz2
           tar xf sdk.tar.bz2
-          $env:SHERPA_ONNX_LIB_DIR = (Resolve-Path "$sdk/lib").Path
-          cargo new --bin probe
-          Set-Location probe
-          Add-Content Cargo.toml 'sherpa-onnx-sys = {path="../sherpa-onnx/rust/sherpa-onnx-sys", default-features=false, features=["shared"]}'
-          'fn main() { unsafe { println!("{:?}", std::ffi::CStr::from_ptr(sherpa_onnx_sys::SherpaOnnxGetVersionStr())); } }' | Set-Content src/main.rs
-          cargo run
-          if ($LASTEXITCODE) { throw 'build failed' }
-          $lib = $env:SHERPA_ONNX_LIB_DIR
-          foreach ($dir in 'target/debug','target/debug/examples') {
+          New-Item -ItemType Directory build/install
+          Copy-Item "$sdk/lib" build/install/lib -Recurse
+          $env:SHERPA_ONNX_LIB_DIR = (Resolve-Path build/install/lib).Path
+          Set-Location rust-api-examples
+          New-Item -ItemType Directory -Force .cargo
+          '[patch.crates-io]', 'sherpa-onnx = { path = "../sherpa-onnx/rust/sherpa-onnx" }', 'sherpa-onnx-sys = { path = "../sherpa-onnx/rust/sherpa-onnx-sys" }' | Set-Content .cargo/config.toml
+          cargo run --no-default-features --features shared --example version
+      - name: Rebuild with a loaded Windows runtime DLL
+
+        shell: pwsh
+        working-directory: rust-api-examples
+        run: |
+          $env:SHERPA_ONNX_LIB_DIR = (Resolve-Path ../build/install/lib).Path
+          foreach ($dir in 'target/debug', 'target/debug/examples') {
             $dll = (Resolve-Path "$dir/onnxruntime.dll").Path
             $handle = [System.Runtime.InteropServices.NativeLibrary]::Load($dll)
             try {
+              # Change the watched variable without changing the SDK.
               $env:SHERPA_ONNX_LIB_DIR += '\.'
-              cargo check
-              Write-Host "locked $dir exit=$LASTEXITCODE"
-            } finally { [System.Runtime.InteropServices.NativeLibrary]::Free($handle) }
+              cargo check --no-default-features --features shared --example version
+              if ($LASTEXITCODE) { throw "Rebuild failed with $dll loaded" }
+            } finally {
+              [System.Runtime.InteropServices.NativeLibrary]::Free($handle)
+            }
           }
-          exit 0
+
+
+      - name: Reject stale DLLs and update after unlock
+        working-directory: rust-api-examples
+        run: |
+          $env:SHERPA_ONNX_LIB_DIR = (Resolve-Path ../build/install/lib).Path
+          $src = "$env:SHERPA_ONNX_LIB_DIR/onnxruntime.dll"
+          $dst = (Resolve-Path target/debug/onnxruntime.dll).Path
+          $handle = [System.Runtime.InteropServices.NativeLibrary]::Load($dst)
+          try {
+            $bytes = [IO.File]::ReadAllBytes($src)
+            $bytes[-1] = $bytes[-1] -bxor 1
+            [IO.File]::WriteAllBytes($src,$bytes)
+            cargo check --no-default-features --features shared --example version 2>&1 | Tee-Object error.log
+            if ($LASTEXITCODE -ne 101 -or !(Select-String 'os error 32' error.log)) { throw 'Missing sharing violation' }
+          } finally { [System.Runtime.InteropServices.NativeLibrary]::Free($handle) }
+          cargo check --no-default-features --features shared --example version
+          if ($LASTEXITCODE) { throw 'Update failed' }
+          foreach ($f in $dst,'target/debug/examples/onnxruntime.dll') {
+            if ((Get-FileHash $f).Hash -ne (Get-FileHash $src).Hash) { throw 'Stale DLL' }
+          }
+          $bytes[-1] = $bytes[-1] -bxor 1
+          [IO.File]::WriteAllBytes($src,$bytes)
+          $env:SHERPA_ONNX_LIB_DIR += '\.'
+          cargo run --no-default-features --features shared --example version

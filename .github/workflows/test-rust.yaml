@@ -262,6 +262,25 @@ jobs:
             cargo run --example version
           fi
 
+      - name: Rebuild with a loaded Windows runtime DLL
+        if: matrix.os == 'windows-latest' && matrix.link_mode == 'shared' && matrix.lib_setup == 'lib_dir'
+        shell: pwsh
+        working-directory: rust-api-examples
+        run: |
+          $env:SHERPA_ONNX_LIB_DIR = (Resolve-Path ../build/install/lib).Path
+          foreach ($dir in 'target/debug', 'target/debug/examples') {
+            $dll = (Resolve-Path "$dir/onnxruntime.dll").Path
+            $handle = [System.Runtime.InteropServices.NativeLibrary]::Load($dll)
+            try {
+              # Change the watched variable without changing the SDK.
+              $env:SHERPA_ONNX_LIB_DIR += '\.'
+              cargo check --no-default-features --features shared --example version
+              if ($LASTEXITCODE) { throw "Rebuild failed with $dll loaded" }
+            } finally {
+              [System.Runtime.InteropServices.NativeLibrary]::Free($handle)
+            }
+          }
+
       # Run the sherpa-onnx crate's own unit + integration tests (serde
       # round-trips of the config structs, callback trampolines). They are pure
       # Rust and need no downloaded models, so they run fast and cover the
