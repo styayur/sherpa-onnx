@@ -856,6 +856,29 @@ fn write_reader_atomically(reader: &mut dyn io::Read, dst: &Path) -> Result<(), 
     Ok(())
 }
 
+fn same_file_contents(src: &Path, dst: &Path) -> io::Result<bool> {
+    use io::Read;
+
+    let mut src = File::open(src)?;
+    let mut dst = File::open(dst)?;
+    if src.metadata()?.len() != dst.metadata()?.len() {
+        return Ok(false);
+    }
+
+    let mut a = [0; 8192];
+    let mut b = [0; 8192];
+    loop {
+        let n = src.read(&mut a)?;
+        if n == 0 {
+            return Ok(dst.read(&mut b)? == 0);
+        }
+        dst.read_exact(&mut b[..n])?;
+        if a[..n] != b[..n] {
+            return Ok(false);
+        }
+    }
+}
+
 fn copy_windows_runtime_dlls(lib_dir: &Path) -> Result<(), DynError> {
     let dlls: Vec<PathBuf> = fs::read_dir(lib_dir)?
         .filter_map(|entry| entry.ok().map(|e| e.path()))
@@ -878,7 +901,15 @@ fn copy_windows_runtime_dlls(lib_dir: &Path) -> Result<(), DynError> {
                 dll.file_name()
                     .ok_or_else(|| format!("Invalid DLL path: {}", dll.display()))?,
             );
-            fs::copy(dll, &dest)?;
+            if let Err(err) = fs::copy(dll, &dest) {
+                // A running executable can keep an already up-to-date DLL loaded.
+                const ERROR_SHARING_VIOLATION: i32 = 32;
+                if err.raw_os_error() != Some(ERROR_SHARING_VIOLATION)
+                    || !same_file_contents(dll, &dest).unwrap_or(false)
+                {
+                    return Err(err.into());
+                }
+            }
         }
     }
 
