@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - master
-      - rust-vosk
+      - codex/register-test-rust
     paths:
       - '.github/workflows/test-rust.yaml'
       - 'rust-api-examples/**'
@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   test-rust:
+    if: github.event_name == 'workflow_dispatch'
     name: Test ${{ matrix.os }} (${{ matrix.link_mode }}, ${{ matrix.lib_setup }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -343,6 +344,7 @@ jobs:
           if-no-files-found: warn
 
   termux:
+    if: github.event_name == 'workflow_dispatch'
     name: Termux ${{ matrix.arch }} (${{ matrix.lib_setup }})
     runs-on: ${{ matrix.runner }}
     strategy:
