@@ -1,0 +1,34 @@
+name: Native baseline
+on:
+  push:
+    branches: [codex/native-baseline]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'styayur/sherpa-onnx'
+    runs-on: windows-2022
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - config: Release
+            shared: 'OFF'
+          - config: Debug
+            shared: 'ON'
+    env:
+      CFG: ${{ matrix.config }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cmake -S . -B build -A x64 -DSHERPA_ONNX_ENABLE_TESTS=ON -DSHERPA_ONNX_ENABLE_PORTAUDIO=OFF -DSHERPA_ONNX_ENABLE_WEBSOCKET=OFF -DBUILD_SHARED_LIBS=${{ matrix.shared }}
+      - run: cmake --build build --config $env:CFG --parallel 4
+      - run: ctest --test-dir build -C $env:CFG --output-on-failure --no-tests=error
+      - shell: bash
+        run: |
+          m=sherpa-onnx-zipformer-small-en-2023-06-26
+          curl -fsSL https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$m.tar.bz2 | tar xj
+          exe=$(find build -iname sherpa-onnx-offline.exe | head -1)
+          "$exe" --tokens=$m/tokens.txt --encoder=$m/encoder-epoch-99-avg-1.onnx --decoder=$m/decoder-epoch-99-avg-1.onnx --joiner=$m/joiner-epoch-99-avg-1.onnx $m/test_wavs/0.wav
